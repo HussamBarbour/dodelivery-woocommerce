@@ -23,6 +23,9 @@ class DoDelivery_Order_Integration
         add_action('add_meta_boxes_woocommerce_page_wc-orders', array($this, 'add_order_meta_box'));
 
         add_action('wp_ajax_dodelivery_send_order', array($this, 'ajax_send_order'));
+
+        add_action('woocommerce_admin_order_actions_end', array($this, 'add_order_list_action_button'));
+        add_action('admin_footer', array($this, 'order_list_action_scripts'));
     }
 
     public function add_order_meta_box()
@@ -208,5 +211,74 @@ class DoDelivery_Order_Integration
         // Fallback for success without expected order id field
         $order->add_order_note(__('Order sent to DoDelivery, but response did not contain order_id.', 'dodelivery-woocommerce'));
         wp_send_json_success(array('message' => __('Order sent, but no order_id returned from API.', 'dodelivery-woocommerce')));
+    }
+
+    public function add_order_list_action_button($order)
+    {
+        if (!in_array($order->get_status(), ['processing', 'completed'], true)) {
+            return;
+        }
+
+        if ($order->get_meta('_dodelivery_order_id')) {
+            return;
+        }
+
+        $nonce = wp_create_nonce('dodelivery_send_order_' . $order->get_id());
+        printf(
+            '<a class="button wc-action-button dodelivery-send-btn tips" href="#" data-order-id="%d" data-nonce="%s" data-tip="%s" title="%s">%s</a>',
+            esc_attr($order->get_id()),
+            esc_attr($nonce),
+            esc_attr__('Send to DoDelivery', 'dodelivery-woocommerce'),
+            esc_attr__('Send to DoDelivery', 'dodelivery-woocommerce'),
+            esc_html__('Send to DoDelivery', 'dodelivery-woocommerce')
+        );
+    }
+
+    public function order_list_action_scripts()
+    {
+        $screen = get_current_screen();
+        if (!$screen || !in_array($screen->id, ['edit-shop_order', 'woocommerce_page_wc-orders'], true)) {
+            return;
+        }
+        ?>
+        <style>
+            .dodelivery-send-btn { background: #0073aa; color: #fff; }
+            .dodelivery-send-btn:hover { background: #005177; color: #fff; }
+            .dodelivery-send-btn.sending { opacity: .7; pointer-events: none; }
+            .widefat .column-wc_actions a.dodelivery-send-btn.button::after{
+                font-family: arial;
+                font-weight: bold;
+                content: "DO";
+            }
+        </style>
+        <script type="text/javascript">
+            jQuery(document).ready(function ($) {
+                $(document).on('click', '.dodelivery-send-btn', function (e) {
+                    e.preventDefault();
+                    var btn = $(this);
+                    if (btn.hasClass('sending')) return;
+
+                    btn.addClass('sending').text('<?php echo esc_js(__('Sending...', 'dodelivery-woocommerce')); ?>');
+
+                    $.post(ajaxurl, {
+                        action: 'dodelivery_send_order',
+                        order_id: btn.data('order-id'),
+                        security: btn.data('nonce')
+                    }, function (response) {
+                        if (response.success) {
+                            btn.css('background', '#46b450').text('<?php echo esc_js(__('Sent!', 'dodelivery-woocommerce')); ?>');
+                            setTimeout(function () { location.reload(); }, 1500);
+                        } else {
+                            btn.removeClass('sending').text('<?php echo esc_js(__('Send to DoDelivery', 'dodelivery-woocommerce')); ?>');
+                            alert(response.data.message || '<?php echo esc_js(__('An error occurred.', 'dodelivery-woocommerce')); ?>');
+                        }
+                    }).fail(function () {
+                        btn.removeClass('sending').text('<?php echo esc_js(__('Send to DoDelivery', 'dodelivery-woocommerce')); ?>');
+                        alert('<?php echo esc_js(__('AJAX error. Please try again.', 'dodelivery-woocommerce')); ?>');
+                    });
+                });
+            });
+        </script>
+        <?php
     }
 }
